@@ -52,4 +52,18 @@ jobs:
       - uses: actions/checkout@v6
       - run: docker build --file cad-worker/Dockerfile --target test --tag racksmith-cad-test .
       - run: docker run --rm racksmith-cad-test
-      - run: docker compose --profile cad config --quiet
+      - run: docker compose --profile cad up --build --wait --wait-timeout 90
+      - name: Verify production containers and CAD downloads
+        run: |
+          curl --fail --silent --show-error --retry 3 --retry-all-errors http://localhost:3000/ -o "$RUNNER_TEMP/racksmith.html"
+          grep -q 'Storage rack designer' "$RUNNER_TEMP/racksmith.html"
+          curl --fail --silent --show-error http://localhost:8000/healthz
+          for format in fcstd step; do
+            curl --fail --silent --show-error --max-time 65 -H 'Content-Type: application/json' \
+              --data '{}' "http://localhost:8000/v1/cad/$format" -o "$RUNNER_TEMP/racksmith.$format"
+            test -s "$RUNNER_TEMP/racksmith.$format"
+          done
+      - if: failure()
+        run: docker compose --profile cad logs --no-color
+      - if: always()
+        run: docker compose --profile cad down
