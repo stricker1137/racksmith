@@ -1,0 +1,67 @@
+{
+  "7": {
+    "label": "HDX 7 gallon",
+    "width": 13.4,
+    "depth": 18.8,
+    "height": 10.6,
+    "body_width": 12.05,
+    "body_depth": 17.4,
+    "lip_width": 13.15,
+    "lip_depth": 18.55,
+    "clearance": 0.25,
+    "lid_height": 0.75,
+    "measurement_status": "estimate"
+  },
+  "14": {
+    "label": "HDX 14 gallon",
+    "width": 19.6,
+    "depth": 28.5,
+    "height": 10.3,
+    "body_width": 17.85,
+    "body_depth": 26.75,
+    "lip_width": 19.35,
+    "lip_depth": 28.25,
+    "clearance": 0.25,
+    "lid_height": 0.75,
+    "measurement_status": "estimate"
+  },
+  "27": {
+    "label": "HDX 27 gallon",
+    "width": 19.6,
+    "depth": 28.5,
+    "height": 15.2,
+    "body_width": 17.85,
+    "body_depth": 26.75,
+    "lip_width": 19.35,
+    "lip_depth": 28.25,
+    "clearance": 0.25,
+    "lid_height": 0.75,
+    "measurement_status": "estimate"
+  },
+  "40": {
+    "label": "HDX 40 gallon",
+    "width": 22,
+    "depth": 38.1,
+    "height": 15.2,
+    "body_width": 20.1,
+    "body_depth": 36.2,
+    "lip_width": 21.75,
+    "lip_depth": 37.85,
+    "clearance": 0.25,
+    "lid_height": 0.75,
+    "measurement_status": "estimate"
+  },
+  "57": {
+    "label": "HDX 57 gallon",
+    "width": 20.7,
+    "depth": 45.4,
+    "height": 19.5,
+    "body_width": 18.8,
+    "body_depth": 43.5,
+    "lip_width": 20.45,
+    "lip_depth": 45.15,
+    "clearance": 0.25,
+    "lid_height": 0.75,
+    "measurement_status": "estimate"
+  }
+}

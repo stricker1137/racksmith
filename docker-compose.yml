@@ -1,0 +1,53 @@
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "3000:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      RACKSMITH_ORIGINS: ${RACKSMITH_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      RACKSMITH_CAD_URL: http://cad:8100
+      RACKSMITH_CAD_TOKEN: ${RACKSMITH_CAD_TOKEN:-racksmith-local-development}
+      RACKSMITH_CAD_RATE: ${RACKSMITH_CAD_RATE:-5}
+      RACKSMITH_CAD_REQUEST_TIMEOUT: ${RACKSMITH_CAD_REQUEST_TIMEOUT:-60}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 4
+
+  cad:
+    profiles: ["cad"]
+    build:
+      context: .
+      dockerfile: cad-worker/Dockerfile
+    environment:
+      RACKSMITH_CAD_TOKEN: ${RACKSMITH_CAD_TOKEN:-racksmith-local-development}
+      RACKSMITH_CAD_TIMEOUT: ${RACKSMITH_CAD_TIMEOUT:-50}
+      RACKSMITH_CAD_CONCURRENCY: ${RACKSMITH_CAD_CONCURRENCY:-1}
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop: ["ALL"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    mem_limit: 1g
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 4

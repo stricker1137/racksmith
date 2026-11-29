@@ -1,0 +1,50 @@
+services:
+  - type: web
+    name: racksmith
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./out
+    envVars:
+      - key: NODE_VERSION
+        value: 24.14.0
+      - key: NEXT_PUBLIC_API_URL
+        sync: false
+
+  - type: web
+    name: racksmith-api
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerContext: .
+    dockerfilePath: ./backend/Dockerfile
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: 8000
+      - key: RACKSMITH_ORIGINS
+        sync: false
+      - key: RACKSMITH_CAD_HOSTPORT
+        fromService:
+          name: racksmith-cad
+          type: pserv
+          property: hostport
+      - fromGroup: racksmith-private
+
+  - type: pserv
+    name: racksmith-cad
+    runtime: docker
+    plan: 1c-2g
+    region: oregon
+    dockerContext: .
+    dockerfilePath: ./cad-worker/Dockerfile
+    envVars:
+      - key: PORT
+        value: 8100
+      - fromGroup: racksmith-private
+
+envVarGroups:
+  - name: racksmith-private
+    envVars:
+      - key: RACKSMITH_CAD_TOKEN
+        generateValue: true

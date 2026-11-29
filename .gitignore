@@ -1,0 +1,17 @@
+node_modules/
+.npm-cache/
+.qa/
+*.tsbuildinfo
+.next/
+out/
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/
+.env
+.env.local
+test-results/
+playwright-report/
+next-env.d.ts
+*.FCStd
+*.step
