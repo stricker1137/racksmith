@@ -3,8 +3,8 @@ from math import cos, sin
 
 import pytest
 
-from racksmith.geometry import PRESETS, DesignError, build_manifest, measure_fit
-from racksmith.schema import Config, Tote, mm
+from racksmith.geometry import PRESETS, DesignError, build_manifest, fit_workbench, measure_fit
+from racksmith.schema import Bench, Config, Shelves, Tote, mm
 from racksmith.transforms import corners
 
 
@@ -86,6 +86,73 @@ def test_layout_modes_and_impossible_space():
         build_manifest(Config(preset="57"))
     with pytest.raises(DesignError, match="fewer slots"):
         build_manifest(Config(layout="manual", rows=1, columns=1))
+
+
+def test_workbench_fits_current_storage_and_available_dimensions():
+    config = Config(depth=31)
+    manifest = fit_workbench(config)
+    assert manifest.config.bench.enabled
+    assert manifest.config.bench.overhang == 0
+    assert manifest.tote_count == config.quantity
+    assert manifest.config.layout == config.layout
+    assert manifest.dimensions[2] <= mm(config.depth) + 0.00001
+    assert manifest.config.bench.height > config.bench.height
+    assert any(part.description == "Workbench panel" for part in manifest.parts)
+
+
+def test_workbench_fits_tall_shelves_without_changing_their_spacing():
+    config = Config.model_validate({"storage": "shelves", "shelves": {"levels": 3, "spacing": 15, "depth": 36}, "depth": 43})
+    manifest = fit_workbench(config)
+    assert manifest.config.shelves == config.shelves
+    assert manifest.config.bench.depth >= 36
+    assert sum(part.description == "Shelf panel" for part in manifest.parts) == 3
+
+
+def test_lower_workbench_reports_when_fewer_totes_fit():
+    config = Config()
+    manifest = fit_workbench(config, lower=True)
+    assert manifest.config.bench.height == 36
+    assert manifest.config.quantity == config.quantity
+    assert manifest.tote_count == 4
+    assert "This space fits 4 of the 12 requested totes." in manifest.warnings
+
+
+@pytest.mark.parametrize("overhang", [0, 0.75, 2])
+def test_worktop_covers_the_rear_braces(overhang):
+    manifest = fit_workbench(Config(quantity=4, bench=Bench(depth=29.5, overhang=overhang)))
+    def rear(part):
+        return part.position[2] + part.dimensions[2] / 2
+    tops = [part for part in manifest.parts if part.description == "Workbench panel"]
+    braces = [part for part in manifest.parts if part.id.startswith("D")]
+    rear_posts = [part for part in manifest.parts if part.description == "Vertical post" and part.id.endswith("-R")]
+    top_edge = max(map(rear, tops))
+    assert top_edge == pytest.approx(mm(manifest.config.bench.depth))
+    assert top_edge == pytest.approx(manifest.dimensions[2])
+    assert top_edge == pytest.approx(max(map(rear, rear_posts)) + mm(max(overhang, 1.5)))
+    assert top_edge >= max(map(rear, braces)) - 0.00001
+
+
+@pytest.mark.parametrize(("orientation", "override", "depth"), [
+    ("short", None, 28.5), ("long", None, 19.6), ("short", 16, 16), ("long", 22, 19.6),
+])
+def test_mixed_shelves_match_oriented_tote_depth_unless_shallower(orientation, override, depth):
+    config = Config(storage="mixed", quantity=4, orientation=orientation, shelves=Shelves(depth=20, mixed_depth=override))
+    manifest = build_manifest(config)
+    assert {part.cut_size[1] for part in manifest.parts if part.description == "Shelf panel"} == {mm(depth)}
+    shelves_only = build_manifest(config.model_copy(update={"storage": "shelves"}))
+    assert {part.cut_size[1] for part in shelves_only.parts if part.description == "Shelf panel"} == {mm(20)}
+
+
+@pytest.mark.parametrize("depth", [1, 56])
+def test_mixed_shelves_support_shallow_and_deep_custom_totes(depth):
+    tote = Tote(depth=depth, body_depth=depth, lip_depth=depth)
+    manifest = build_manifest(Config(storage="mixed", preset="custom", tote=tote, quantity=2, depth=62, shelves=Shelves(width=32)))
+    panels = [part for part in manifest.parts if part.description == "Shelf panel"]
+    assert sum(part.dimensions[2] for part in panels) == pytest.approx(mm(depth) * manifest.config.shelves.levels)
+    assert all(part.dimensions[2] <= mm(48) for part in panels)
+    assert not [(a.id, b.id) for a, b in combinations(manifest.parts, 2) if overlaps(a, b)]
+    if depth > 48:
+        assert sum(part.description == "Shelf seam blocking" for part in manifest.parts) == manifest.config.shelves.levels * 2
 
 
 def test_round_trip_custom_measurements():

@@ -68,6 +68,9 @@ summary::-webkit-details-marker { display: none; }
 .field input { appearance: textfield; font-variant-numeric: tabular-nums; }
 .field input::-webkit-outer-spin-button, .field input::-webkit-inner-spin-button { appearance: none; margin: 0; }
 .field input:has(+ .unit) { padding-right: 27px; }
+.field input[aria-invalid=true] { border-color: #ac4925; }
+.field-error { color: #8b332b; font-size: 13px; font-weight: 600; }
+.field-note { color: var(--muted); font-size: 14px; }
 .field select { appearance: none; padding-right: 28px; text-overflow: ellipsis; }
 .unit, .select-chevron { position: absolute; pointer-events: none; inset: 50% 10px auto auto; transform: translateY(-50%); color: #73756c; font-size: 13px; }
 .tote-details { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; column-gap: 8px; padding: 7px 9px; background: #f5f1eb; border-radius: 6px; color: #65584e; font-size: 13px; }

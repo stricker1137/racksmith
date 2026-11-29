@@ -4,6 +4,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 MM_PER_INCH = 25.4
+LUMBER_THICKNESS_IN = 1.5
+DEFAULT_SHELF_DEPTH_IN = 24
 
 
 def mm(inches: float) -> float:
@@ -43,15 +45,20 @@ class Shelves(StrictModel):
     bays: Annotated[int, Field(ge=1, le=6)] = 1
     levels: Annotated[int, Field(ge=1, le=10)] = 3
     width: Annotated[float, Field(ge=8, le=48)] = 24
-    depth: Annotated[float, Field(ge=8, le=48)] = 24
+    depth: Annotated[float, Field(ge=8, le=48)] = DEFAULT_SHELF_DEPTH_IN
+    mixed_depth: ToteInches | None = None
     spacing: Annotated[float, Field(ge=5, le=36)] = 15
     side: Literal["left", "right"] = "right"
 
 
+BENCH_HEIGHT_RANGE = (18, 96)
+BENCH_DEPTH_RANGE = (12, 96)
+
+
 class Bench(StrictModel):
     enabled: bool = False
-    height: Annotated[float, Field(ge=18, le=96)] = 36
-    depth: Annotated[float, Field(ge=12, le=96)] = 30
+    height: Annotated[float, Field(ge=BENCH_HEIGHT_RANGE[0], le=BENCH_HEIGHT_RANGE[1])] = 36
+    depth: Annotated[float, Field(ge=BENCH_DEPTH_RANGE[0], le=BENCH_DEPTH_RANGE[1])] = 30
     overhang: Annotated[float, Field(ge=0, le=3)] = 0.75
 
 
@@ -75,7 +82,7 @@ class Stock(StrictModel):
 
 
 class Config(StrictModel):
-    version: Literal[1] = 1
+    version: Literal[2] = 2
     storage: Literal["totes", "mixed", "shelves"] = "totes"
     preset: Annotated[str, Field(pattern=r"^[a-z0-9-]+$", max_length=24)] = "27"
     tote: Tote | None = None
@@ -92,6 +99,23 @@ class Config(StrictModel):
     shelves: Shelves = Field(default_factory=Shelves)
     bench: Bench = Field(default_factory=Bench)
     stock: Stock = Field(default_factory=Stock)
+
+    @model_validator(mode="before")
+    @classmethod
+    def upgrade_saved_design(cls, payload):
+        if not isinstance(payload, dict) or payload.get("version") != 1:
+            return payload
+        updated = {**payload, "version": 2}
+        if isinstance(payload.get("bench"), dict):
+            bench = Bench.model_validate(payload["bench"])
+            if bench.enabled:
+                coverage = max(0, LUMBER_THICKNESS_IN - bench.overhang)
+                updated["bench"] = {**payload["bench"], "depth": min(BENCH_DEPTH_RANGE[1], bench.depth + coverage)}
+        if payload.get("storage") == "mixed" and isinstance(payload.get("shelves"), dict):
+            shelves = Shelves.model_validate(payload["shelves"])
+            if "mixed_depth" not in payload["shelves"] and shelves.depth != DEFAULT_SHELF_DEPTH_IN:
+                updated["shelves"] = {**payload["shelves"], "mixed_depth": shelves.depth}
+        return updated
 
     @model_validator(mode="after")
     def custom_tote(self):

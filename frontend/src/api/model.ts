@@ -8,7 +8,7 @@ export type Tote = {
 };
 export type Preset = Tote & { label: string; measurement_status: string };
 export type Config = {
-  version: 1;
+  version: 2;
   storage: "totes" | "shelves" | "mixed";
   preset: PresetId;
   tote: Tote | null;
@@ -19,13 +19,16 @@ export type Config = {
   layout: "auto" | "manual" | "compact" | "low" | "capacity";
   rows: number; columns: number;
   gap_override: number | null;
-  shelves: { bays: number; levels: number; width: number; depth: number; spacing: number; side: "left" | "right" };
+  shelves: { bays: number; levels: number; width: number; depth: number; mixed_depth: number | null; spacing: number; side: "left" | "right" };
   bench: { enabled: boolean; height: number; depth: number; overhang: number };
   stock: {
     lengths: number[]; kerf: number; grain_locked: boolean; objective: "cost" | "waste"; owned_totes: number;
     prices: Record<"board_8" | "board_10" | "board_12" | "plywood" | "screw" | "anchor" | "tote", number>;
   };
 };
+export type SavedConfig = Config | (Omit<Config, "version" | "shelves"> & {
+  version: 1; shelves: Omit<Config["shelves"], "mixed_depth">;
+});
 export type Part = {
   id: string; material: Material; description: string; dimensions: Vec3; position: Vec3; rotation: Vec3;
   assembly: string; group: string; quantity: 1; cut_length: number; cut_size: Vec3; function: string;
@@ -36,9 +39,9 @@ export type Manifest = {
 };
 
 export const initial: Config = {
-  version: 1, storage: "totes", preset: "27", tote: null, fit_verified: false, orientation: "short", quantity: 12,
+  version: 2, storage: "totes", preset: "27", tote: null, fit_verified: false, orientation: "short", quantity: 12,
   width: 96, height: 82, depth: 36, layout: "auto", rows: 4, columns: 3, gap_override: null,
-  shelves: { bays: 1, levels: 3, width: 24, depth: 24, spacing: 15, side: "right" },
+  shelves: { bays: 1, levels: 3, width: 24, depth: 24, mixed_depth: null, spacing: 15, side: "right" },
   bench: { enabled: false, height: 36, depth: 34, overhang: 0.75 },
   stock: {
     lengths: [8, 10, 12], kerf: 0.125, grain_locked: false, objective: "cost", owned_totes: 0,
@@ -48,7 +51,7 @@ export const initial: Config = {
 
 export const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
 
-export async function request<T>(path: string, config?: Config, signal?: AbortSignal): Promise<T> {
+export async function request<T>(path: string, config?: SavedConfig, signal?: AbortSignal): Promise<T> {
   const response = await fetch(apiBase + path, {
     signal,
     ...(config && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(config) }),

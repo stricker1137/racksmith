@@ -6,7 +6,7 @@ import {
   Rotate3D, Ruler, Square, TriangleAlert, Wrench,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { inches, initial, request, saveFile, type Config, type Manifest, type Preset, type PresetId, type Tote } from "../api/model";
+import { inches, initial, request, saveFile, type Config, type Manifest, type Preset, type PresetId, type SavedConfig, type Tote } from "../api/model";
 import type { View, Visibility } from "../viewer/scene";
 import { NumberField, Section, SelectField } from "./fields";
 import BuildPlans from "../plans/build-plans";
@@ -27,6 +27,8 @@ export default function Configurator() {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [importError, setImportError] = useState("");
+  const [benchError, setBenchError] = useState("");
+  const [fittingBench, setFittingBench] = useState(false);
   const [retry, setRetry] = useState(0);
   const [view, setView] = useState<View>("iso");
   const [fitKey, setFitKey] = useState(0);
@@ -36,6 +38,7 @@ export default function Configurator() {
   const file = useRef<HTMLInputElement>(null);
   const guide = useRef<HTMLDialogElement>(null);
   const skipDebounce = useRef(true);
+  const lastWorking = useRef<Config | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -52,7 +55,13 @@ export default function Configurator() {
       setError("");
       try {
         const next = await request<Manifest>("/v1/design", config, controller.signal);
-        if (!controller.signal.aborted) setManifest(next);
+        if (!controller.signal.aborted) {
+          lastWorking.current = next.config;
+          setManifest(next);
+          if (config.version !== next.config.version) {
+            setConfig((current) => current === config ? next.config : current);
+          }
+        }
       } catch (err) {
         if (!controller.signal.aborted) {
           setManifest(null);
@@ -82,6 +91,10 @@ export default function Configurator() {
   const currentTote = config.tote ?? (preset && copyTote(preset));
   const hasTotes = config.storage !== "shelves";
   const hasShelves = config.storage !== "totes";
+  const toteDepth = currentTote?.[config.orientation === "short" ? "depth" : "width"];
+  const mixedShelfDepth = config.shelves.mixed_depth ?? null;
+  const displayedMixedDepth = mixedShelfDepth !== null && toteDepth !== undefined ? Math.min(mixedShelfDepth, toteDepth) : mixedShelfDepth;
+  const offerLowerBench = hasTotes && (Boolean(benchError) || (config.bench.enabled && (config.bench.height > 42 || Boolean(error))));
   const selectedPart = manifest?.parts.find((part) => part.id === selected);
   const dimensions = manifest?.dimensions;
 
@@ -94,6 +107,28 @@ export default function Configurator() {
     if (value !== null && currentTote) update({ tote: { ...currentTote, [key]: value }, fit_verified: false });
   }
 
+  async function fitBench(lower = false) {
+    setBenchError("");
+    setFittingBench(true);
+    try {
+      const fitted = await request<Manifest>(`/v1/workbench-fit?lower=${lower}`, config);
+      setConfig((current) => current === config ? fitted.config : current);
+    } catch (err) {
+      setBenchError(err instanceof TypeError ? "The design service is unavailable. Try fitting the worktop again."
+        : err instanceof Error ? err.message : "The worktop could not be fitted.");
+    } finally {
+      setFittingBench(false);
+    }
+  }
+
+  function restoreDesign() {
+    if (!lastWorking.current) return;
+    setBenchError("");
+    setBusy(true);
+    setConfig(lastWorking.current);
+    setRetry((id) => id + 1);
+  }
+
   async function loadDesign(event: ChangeEvent<HTMLInputElement>) {
     const picked = event.target.files?.[0];
     event.target.value = "";
@@ -101,8 +136,8 @@ export default function Configurator() {
     setImportError("");
     try {
       if (picked.size > 32768) throw new Error("The configuration exceeds 32 KB.");
-      const saved = JSON.parse(await picked.text()) as Config | null;
-      if (!saved || saved.version !== 1) throw new Error("Choose a Racksmith version 1 configuration.");
+      const saved = JSON.parse(await picked.text()) as SavedConfig | null;
+      if (!saved || (saved.version !== 1 && saved.version !== 2)) throw new Error("Choose a Racksmith configuration file.");
       const validated = await request<Manifest>("/v1/design", saved);
       setConfig(validated.config);
       setManifest(validated);
@@ -156,8 +191,12 @@ export default function Configurator() {
                   {([["width", "Overall width"], ["depth", "Overall depth"], ["height", "Height with lid"],
                     ["body_width", "Body width"], ["body_depth", "Body depth"], ["lip_width", "Lip width"], ["lip_depth", "Lip depth"],
                     ["clearance", "Total clearance"], ["lid_height", "Above support lip"]] as const).map(([key, label]) =>
-                    <NumberField key={key} label={label} unit="in" value={currentTote[key]} onChange={(value) => changeTote(key, value)} />)}
-                  <NumberField label="Gap override" value={config.gap_override} placeholder="Auto" unit="in" onChange={(gap_override) => update({ gap_override })} />
+                    <NumberField key={key} label={label} unit="in" value={currentTote[key]}
+                      min={key === "clearance" ? 0 : key === "lid_height" ? 0.000001 : 1}
+                      max={key === "clearance" ? 3 : key === "lid_height" ? 4 : 60}
+                      onChange={(value) => changeTote(key, value)} />)}
+                  <NumberField label="Gap override" min={0.000001} max={65} value={config.gap_override} placeholder="Auto" unit="in"
+                    onChange={(gap_override) => update({ gap_override })} />
                 </div>}
                 {manifest?.runner_gap != null && <div className="tote-details"><span>Runner gap {inches(manifest.runner_gap)}</span><strong>{inches(manifest.bearing ?? 0)} bearing per side</strong></div>}
                 <label className="toggle-row"><span>I verified the tote measurements</span><input type="checkbox"
@@ -181,21 +220,46 @@ export default function Configurator() {
           {hasShelves && <Section title="Open shelving" icon={<Layers3 size={17} />}>
             <div className="field-grid two">
               {([["bays", "Shelf bays", 1, 6], ["levels", "Shelves per bay", 1, 10], ["width", "Shelf width", 8, 48],
-                ["depth", "Shelf depth", 8, 48], ["spacing", "Shelf spacing", 5, 36]] as const).map(([key, label, min, max], index) =>
+                ["spacing", "Shelf spacing", 5, 36]] as const).map(([key, label, min, max], index) =>
                 <NumberField key={key} label={label} min={min} max={max} unit={index >= 2 ? "in" : undefined} step={index < 2 ? 1 : 0.125}
                   value={config.shelves[key]} onChange={(value) => { if (value !== null) update({ shelves: { ...config.shelves, [key]: value } }); }} />)}
+              {config.storage === "mixed"
+                ? <NumberField label="Shelf depth" min={1} max={toteDepth} value={displayedMixedDepth} placeholder={toteDepth?.toString() ?? "Auto"}
+                    unit="in" onChange={(mixed_depth) => update({ shelves: { ...config.shelves, mixed_depth } })} />
+                : <NumberField label="Shelf depth" min={8} max={48} value={config.shelves.depth} unit="in"
+                    onChange={(depth) => { if (depth !== null) update({ shelves: { ...config.shelves, depth } }); }} />}
               {config.storage === "mixed" && <SelectField label="Shelf end" value={config.shelves.side} options={[["left", "Left"], ["right", "Right"]]}
                 onChange={(side) => update({ shelves: { ...config.shelves, side } })} />}
             </div>
+            {config.storage === "mixed" && <>
+              <p className="field-note">{mixedShelfDepth === null
+                ? `Matches the tote depth${toteDepth !== undefined ? ` of ${toteDepth} in` : ""}. Enter a shallower depth to override it.`
+                : displayedMixedDepth === mixedShelfDepth ? "Using your shelf depth override." : "The shelf depth is capped at the current tote depth."}</p>
+              {mixedShelfDepth !== null && <button type="button" className="link-button"
+                onClick={() => update({ shelves: { ...config.shelves, mixed_depth: null } })}>Match tote depth</button>}
+            </>}
           </Section>}
           <Section title="Workbench" icon={<Wrench size={17} />} open={false}>
-            <label className="toggle-row"><span>Include plywood worktop</span><input type="checkbox" checked={config.bench.enabled}
-              onChange={(event) => update({ bench: { ...config.bench, enabled: event.target.checked } })} /></label>
-            {config.bench.enabled && <div className="field-grid two">
-              {([["height", "Finished height", 18, 96], ["depth", "Workbench depth", 12, 96], ["overhang", "Top overhang", 0, 3]] as const)
-                .map(([key, label, min, max]) => <NumberField key={key} label={label} min={min} max={max} unit="in" value={config.bench[key]}
-                  onChange={(value) => { if (value !== null) update({ bench: { ...config.bench, [key]: value } }); }} />)}
-            </div>}
+            <label className="toggle-row"><span>Include plywood worktop</span><input type="checkbox" checked={config.bench.enabled || fittingBench} disabled={fittingBench}
+              onChange={(event) => {
+                if (event.target.checked) void fitBench();
+                else { setBenchError(""); update({ bench: { ...config.bench, enabled: false } }); }
+              }} /></label>
+            {fittingBench && <p className="field-note" role="status">Fitting a worktop to your storage…</p>}
+            {benchError && <p className="field-error" role="alert">{benchError}</p>}
+            {config.bench.enabled && <>
+              <div className="field-grid two">
+                {([["height", "Finished height", 18, 96], ["depth", "Workbench depth", 12, 96], ["overhang", "Top overhang", 0, 3]] as const)
+                  .map(([key, label, min, max]) => <NumberField key={key} label={label} min={min} max={max} unit="in" value={config.bench[key]}
+                    onChange={(value) => { if (value !== null) update({ bench: { ...config.bench, [key]: value } }); }} />)}
+              </div>
+              <p className="field-note">Finished depth includes coverage over the rear braces.</p>
+              <button type="button" className="button" disabled={fittingBench} onClick={() => fitBench()}>Refit worktop</button>
+            </>}
+            {offerLowerBench && <>
+              <button type="button" className="button" disabled={fittingBench} onClick={() => fitBench(true)}>Fit a lower bench</button>
+              <p className="field-note">A lower bench may fit fewer totes.</p>
+            </>}
           </Section>
         </aside>
         <section className="preview-card" aria-label="Rack preview">
@@ -207,7 +271,10 @@ export default function Configurator() {
           </div>
           <div className="viewport">
             {manifest ? <Scene manifest={manifest} view={view} fitKey={fitKey} orthographic={ortho} visible={visible} selected={selected} onSelect={setSelected} />
-              : <div className="viewer-empty">{error ? <><TriangleAlert size={24} /><span>{error}</span><button className="button viewer-button" onClick={() => setRetry((id) => id + 1)}>Recalculate</button></> : "Calculating your rack…"}</div>}
+              : <div className="viewer-empty">{error ? <><TriangleAlert size={24} /><span role="alert">{error}</span>
+                {lastWorking.current && <button className="button viewer-button" onClick={restoreDesign}>Restore last working design</button>}
+                {!lastWorking.current && <button className="button viewer-button" onClick={() => setRetry((id) => id + 1)}>Recalculate</button>}
+              </> : "Calculating your rack…"}</div>}
             {manifest && <>
               <div className="view-buttons" aria-label="Camera views">
                 {views.map(([mode, title]) => <button type="button" key={mode} aria-pressed={view === mode}

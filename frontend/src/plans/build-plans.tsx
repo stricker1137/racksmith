@@ -70,7 +70,8 @@ export default function BuildPlans({ manifest, config, onStock, busy }: {
   const [exportError, setExportError] = useState("");
   const [working, setWorking] = useState("");
   const [comparison, setComparison] = useState<string | null>(null);
-  const available = manifest && source === manifest ? plans : null;
+  const available = manifest ? plans : null;
+  const refreshing = busy || (manifest !== null && source !== manifest);
   const stock = config.stock;
 
   useEffect(() => {
@@ -96,7 +97,7 @@ export default function BuildPlans({ manifest, config, onStock, busy }: {
   }
 
   function downloadButton(endpoint: string, filename: string, label: string) {
-    return <button key={filename} className="button" disabled={busy || !!working || !manifest} onClick={() => download(endpoint, filename)}>
+    return <button key={filename} className="button" disabled={refreshing || !!working || !manifest} onClick={() => download(endpoint, filename)}>
       <Download size={15} />{working === endpoint ? "Preparing…" : label}
     </button>;
   }
@@ -105,7 +106,7 @@ export default function BuildPlans({ manifest, config, onStock, busy }: {
   return <section id="plans" className="plans-card" aria-label="Build plans">
     <div className="panel-heading">
       <h2><ClipboardList size={19} /> Build plans</h2>
-      {available && <strong className="estimate">{usd(available.total)} estimate</strong>}
+      {available && <strong className="estimate">{refreshing ? "Updating plans…" : `${usd(available.total)} estimate`}</strong>}
     </div>
     <div className="plans-tabs" aria-label="Build plan sections">
       {tabs.map(([key, label, Icon]) => <button key={key} type="button" aria-pressed={tab === key} onClick={() => { setTab(key); setExportError(""); }}>
@@ -128,8 +129,9 @@ export default function BuildPlans({ manifest, config, onStock, busy }: {
                 </td>)}
             </tr>)}</tbody></table></div>
       </>}
-      {tab === "lumber" && available && lumber && <>
-        <div className="plan-heading"><div><h3>Lumber cutting plan</h3><p>{lumber.count} boards · {pct(lumber.utilization)} utilization · {pct(lumber.waste)} waste</p></div>
+      {tab === "lumber" && <>
+        <div className="plan-heading"><div><h3>Lumber cutting plan</h3>
+          {lumber && <p>{lumber.count} boards · {pct(lumber.utilization)} utilization · {pct(lumber.waste)} waste</p>}</div>
           {downloadButton("/v1/export/lumber", "racksmith-lumber.csv", "Recommended plan CSV")}</div>
         <div className="option-list">
           <NumberField label="Saw kerf" min={0} max={0.5} value={stock.kerf} unit="in" step={0.03125}
@@ -142,17 +144,20 @@ export default function BuildPlans({ manifest, config, onStock, busy }: {
               onChange={(event) => { setComparison(null); onStock({ ...stock, lengths: event.target.checked
                 ? [...stock.lengths, length] : stock.lengths.filter((value) => value !== length) }); }} /> {length} ft</label>)}</fieldset>
         </div>
-        <div className="comparison">
-          <button aria-pressed={comparison === null} onClick={() => setComparison(null)}>Recommended</button>
-          {available.comparisons.map((item) => <button aria-pressed={comparison === item.label} key={item.label} onClick={() => setComparison(item.label)}>
-            <strong>{item.label}</strong><span>{item.count} boards · {usd(item.cost)} · {pct(item.waste)} waste</span>
-          </button>)}
-        </div>
-        {!!lumber.unfit.length && <p className="notice error" role="alert">Cuts exceed the selected stock length. Unplaced parts {lumber.unfit.join(", ")}.</p>}
-        <div className="diagrams">{lumber.boards.map((board, index) => <BoardPlan key={`${lumber.label}-${index}-${board.cuts[0]?.id}`} board={board} index={index} />)}</div>
+        {available && lumber && <>
+          <div className="comparison">
+            <button aria-pressed={comparison === null} onClick={() => setComparison(null)}>Recommended</button>
+            {available.comparisons.map((item) => <button aria-pressed={comparison === item.label} key={item.label} onClick={() => setComparison(item.label)}>
+              <strong>{item.label}</strong><span>{item.count} boards · {usd(item.cost)} · {pct(item.waste)} waste</span>
+            </button>)}
+          </div>
+          {!!lumber.unfit.length && <p className="notice error" role="alert">Cuts exceed the selected stock length. Unplaced parts {lumber.unfit.join(", ")}.</p>}
+          <div className="diagrams">{lumber.boards.map((board, index) => <BoardPlan key={`${lumber.label}-${index}-${board.cuts[0]?.id}`} board={board} index={index} />)}</div>
+        </>}
       </>}
-      {tab === "plywood" && available && <>
-        <div className="plan-heading"><div><h3>Plywood cutting plan</h3><p>{available.plywood.sheets.length} sheets · {pct(available.plywood.waste)} estimated waste</p></div>
+      {tab === "plywood" && <>
+        <div className="plan-heading"><div><h3>Plywood cutting plan</h3>
+          {available && <p>{available.plywood.sheets.length} sheets · {pct(available.plywood.waste)} estimated waste</p>}</div>
           {downloadButton("/v1/export/plywood", "racksmith-plywood.csv", "Sheet layouts CSV")}</div>
         <div className="option-list">
           <NumberField label="Saw kerf" min={0} max={0.5} value={stock.kerf} unit="in" step={0.03125}
@@ -160,16 +165,17 @@ export default function BuildPlans({ manifest, config, onStock, busy }: {
           <label className="toggle-row"><span>Keep grain along panel length</span><input type="checkbox" checked={stock.grain_locked}
             onChange={(event) => onStock({ ...stock, grain_locked: event.target.checked })} /></label>
         </div>
-        {!!available.plywood.unfit.length && <p className="notice error" role="alert">Panels exceed sheet dimensions. Unplaced parts {available.plywood.unfit.join(", ")}.</p>}
-        {!available.plywood.sheets.length && <p className="plan-empty">This rack has no plywood panels.</p>}
-        <div className="diagrams sheets">{available.plywood.sheets.map((panels, index) =>
-          <PanelPlan key={`${index}-${panels[0]?.id}`} panels={panels} width={available.plywood.width} height={available.plywood.height} index={index} />)}</div>
+        {available && <>
+          {!!available.plywood.unfit.length && <p className="notice error" role="alert">Panels exceed sheet dimensions. Unplaced parts {available.plywood.unfit.join(", ")}.</p>}
+          {!available.plywood.sheets.length && <p className="plan-empty">This rack has no plywood panels.</p>}
+          <div className="diagrams sheets">{available.plywood.sheets.map((panels, index) =>
+            <PanelPlan key={`${index}-${panels[0]?.id}`} panels={panels} width={available.plywood.width} height={available.plywood.height} index={index} />)}</div>
+        </>}
       </>}
-      {tab === "shopping" && available && <>
-        <div className="plan-heading"><div><h3>Shopping list</h3><p>Estimated material cost {usd(available.total)}</p></div>
+      {tab === "shopping" && <>
+        <div className="plan-heading"><div><h3>Shopping list</h3>
+          {available && <p>Estimated material cost {usd(available.total)}</p>}</div>
           {downloadButton("/v1/export/shopping", "racksmith-shopping.csv", "Shopping list CSV")}</div>
-        {(available.lumber.unfit.length > 0 || available.plywood.unfit.length > 0) && <p className="notice error" role="alert">
-          The estimate excludes unplaced pieces. Check your stock and cutting plans before buying materials.</p>}
         <Section title="Edit unit prices" icon={<ShoppingCart size={16} />} open={false}>
           <div className="price-grid">
             {([["board_8", "8 ft board"], ["board_10", "10 ft board"], ["board_12", "12 ft board"], ["plywood", "Plywood sheet"],
@@ -180,11 +186,15 @@ export default function BuildPlans({ manifest, config, onStock, busy }: {
               onChange={(value) => { if (value !== null) onStock({ ...stock, owned_totes: value }); }} />
           </div>
         </Section>
-        <div className="table-scroll" tabIndex={0} role="region" aria-label="Shopping list table"><table className="shopping-table">
-          <thead><tr><th>Item</th><th>Qty</th><th>Unit price</th><th>Subtotal</th></tr></thead><tbody>
-            {available.shopping.map((row) => <tr key={row.item}><td>{row.item}{row.basis && <small>{row.basis}</small>}</td>
-              <td>{row.quantity}</td><td>{usd(row.unit_price)}</td><td>{usd(row.subtotal)}</td></tr>)}</tbody>
-        </table></div>
+        {available && <>
+          {(available.lumber.unfit.length > 0 || available.plywood.unfit.length > 0) && <p className="notice error" role="alert">
+            The estimate excludes unplaced pieces. Check your stock and cutting plans before buying materials.</p>}
+          <div className="table-scroll" tabIndex={0} role="region" aria-label="Shopping list table"><table className="shopping-table">
+            <thead><tr><th>Item</th><th>Qty</th><th>Unit price</th><th>Subtotal</th></tr></thead><tbody>
+              {available.shopping.map((row) => <tr key={row.item}><td>{row.item}{row.basis && <small>{row.basis}</small>}</td>
+                <td>{row.quantity}</td><td>{usd(row.unit_price)}</td><td>{usd(row.subtotal)}</td></tr>)}</tbody>
+          </table></div>
+        </>}
       </>}
       {tab === "download" && <>
         <div className="plan-heading"><div><h3>Download your design</h3><p>Construction drawings, material schedules, and editable CAD files.</p></div></div>

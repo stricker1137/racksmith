@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from .exports import csv_document
-from .geometry import PRESETS, DesignError, build_manifest
+from .geometry import PRESETS, DesignError, build_manifest, fit_workbench
 from .http_limits import BodyLimit, ExportRateLimit
 from .materials import build_materials
 from .pdf import plan_pdf
@@ -46,6 +46,14 @@ def presets():
 @app.post("/v1/design", response_model=Manifest)
 def plan(config: Config):
     return design(config)
+
+
+@app.post("/v1/workbench-fit", response_model=Manifest)
+def workbench_fit(config: Config, lower: bool = False):
+    try:
+        return fit_workbench(config, lower=lower)
+    except DesignError as error:
+        raise HTTPException(422, str(error)) from error
 
 
 @app.post("/v1/materials")

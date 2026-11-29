@@ -1,50 +1,57 @@
 services:
   - type: web
-    name: racksmith
+    name: racksmith3d
     runtime: static
+    autoDeployTrigger: checksPass
     rootDir: frontend
     buildCommand: npm ci && npm run build
     staticPublishPath: ./out
+    domains:
+      - racksmith3d.com
     envVars:
       - key: NODE_VERSION
         value: 24.14.0
       - key: NEXT_PUBLIC_API_URL
-        sync: false
+        value: https://api.racksmith3d.com
 
   - type: web
-    name: racksmith-api
+    name: racksmith3d-api
     runtime: docker
-    plan: free
+    plan: 0.5c-512mb
+    autoDeployTrigger: checksPass
     region: oregon
     dockerContext: .
     dockerfilePath: ./backend/Dockerfile
     healthCheckPath: /healthz
+    domains:
+      - api.racksmith3d.com
     envVars:
       - key: PORT
         value: 8000
       - key: RACKSMITH_ORIGINS
-        sync: false
+        value: https://racksmith3d.com,https://www.racksmith3d.com
       - key: RACKSMITH_CAD_HOSTPORT
         fromService:
-          name: racksmith-cad
+          name: racksmith3d-cad
           type: pserv
           property: hostport
-      - fromGroup: racksmith-private
+      - fromGroup: racksmith3d-private
 
   - type: pserv
-    name: racksmith-cad
+    name: racksmith3d-cad
     runtime: docker
     plan: 1c-2g
+    autoDeployTrigger: checksPass
     region: oregon
     dockerContext: .
     dockerfilePath: ./cad-worker/Dockerfile
     envVars:
       - key: PORT
         value: 8100
-      - fromGroup: racksmith-private
+      - fromGroup: racksmith3d-private
 
 envVarGroups:
-  - name: racksmith-private
+  - name: racksmith3d-private
     envVars:
       - key: RACKSMITH_CAD_TOKEN
         generateValue: true

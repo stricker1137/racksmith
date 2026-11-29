@@ -1,14 +1,14 @@
 import json
 from dataclasses import dataclass
 from itertools import pairwise
-from math import atan2, hypot
+from math import atan2, ceil, hypot
 from pathlib import Path
 
-from .schema import Config, Manifest, Part, Tote, mm
+from .schema import BENCH_DEPTH_RANGE, BENCH_HEIGHT_RANGE, LUMBER_THICKNESS_IN, MM_PER_INCH, Bench, Config, Manifest, Part, Tote, mm
 
 
 PRESETS = json.loads(Path(__file__).with_name("totes.json").read_text(encoding="utf-8"))
-T, W, P = mm(1.5), mm(3.5), mm(0.75)
+T, W, P = mm(LUMBER_THICKNESS_IN), mm(3.5), mm(0.75)
 HEADROOM = mm(1)
 TOLERANCE = 0.00001
 
@@ -103,20 +103,87 @@ def layout(config: Config, fit: Fit | None, shelf_bays: int, frame_limit: float,
     return rows, columns, height
 
 
-def build_manifest(config: Config) -> Manifest:
+def storage_requirements(config: Config):
     if config.preset != "custom" and config.preset not in PRESETS:
         raise DesignError("This tote preset is unavailable. Choose another preset or enter custom measurements.")
     fit = measure_fit(config) if config.storage != "shelves" else None
     shelf_bays = config.shelves.bays if config.storage != "totes" else 0
+    shelf_depth = 0
+    if shelf_bays:
+        if fit is None:
+            shelf_depth = mm(config.shelves.depth)
+        else:
+            override = config.shelves.mixed_depth
+            shelf_depth = fit.along if override is None else min(fit.along, mm(override))
+    depth = max(fit.along + HEADROOM if fit else 0, shelf_depth, 2 * W + T)
+    return fit, shelf_bays, shelf_depth, depth
+
+
+def rear_overhang(overhang: float) -> float:
+    return max(T, overhang)
+
+
+def fit_workbench(config: Config, lower: bool = False) -> Manifest:
+    """Fit a top using the same stock dimensions and layout solver as the rack."""
+    fit, shelf_bays, _, storage_depth = storage_requirements(config)
+    requested = config.bench
+    if lower and fit is not None:
+        config = config.model_copy(update={"layout": "capacity"})
+    probe = config
+    if config.layout != "manual":
+        quantity = 1 if config.layout == "capacity" else config.quantity
+        probe = config.model_copy(update={"layout": "low", "quantity": quantity})
+    minimum_height, maximum_height = map(mm, BENCH_HEIGHT_RANGE)
+    minimum_depth, maximum_depth = map(mm, BENCH_DEPTH_RANGE)
+    height_limit = min(mm(config.height), mm(42) if lower else maximum_height)
+    height_target = mm(36 if lower else requested.height)
+    if height_limit < minimum_height:
+        raise DesignError("Increase the available height to fit a workbench at least 18 in high.")
+
+    def fitted_inches(target, lower_bound, upper_bound):
+        if target < lower_bound:
+            sixteenths = ceil((lower_bound - TOLERANCE) * 16 / MM_PER_INCH)
+            target = sixteenths * MM_PER_INCH / 16
+        return round(min(target, upper_bound) / MM_PER_INCH, 7)
+
+    choices = []
+    layout_error = None
+    for offset in dict.fromkeys((requested.overhang, 0.0)):
+        overhang = mm(offset)
+        depth_limit = min(maximum_depth, mm(config.depth))
+        depth_needed = max(minimum_depth, storage_depth + overhang + rear_overhang(overhang))
+        if depth_needed > depth_limit + TOLERANCE:
+            continue
+        try:
+            _, _, frame_height = layout(probe, fit, shelf_bays, height_limit - P, mm(config.width) - 2 * overhang)
+        except DesignError as error:
+            layout_error = error
+            continue
+        height = fitted_inches(height_target, max(frame_height + P, minimum_height), height_limit)
+        depth = fitted_inches(mm(requested.depth), depth_needed, depth_limit)
+        bench = Bench(enabled=True, height=height, depth=depth, overhang=offset)
+        fitted = config.model_copy(update={"bench": bench})
+        score = (abs(mm(height) - height_target), abs(offset - requested.overhang), abs(depth - requested.depth))
+        choices.append((score, fitted))
+    if choices:
+        return build_manifest(min(choices, key=lambda choice: choice[0])[1])
+    if layout_error is not None:
+        if lower:
+            raise DesignError("A lower workbench cannot fit this storage. Check your shelf spacing, available width, or tote orientation.") from layout_error
+        raise layout_error
+    raise DesignError("The worktop and rear bracing exceed the available depth. Increase the depth or choose shallower storage.")
+
+
+def build_manifest(config: Config) -> Manifest:
+    fit, shelf_bays, shelf_depth, frame_depth = storage_requirements(config)
     bench = config.bench
     overhang = mm(bench.overhang) if bench.enabled else 0
-    frame_depth = max(fit.along + HEADROOM if fit else 0, mm(config.shelves.depth) if shelf_bays else 0, 2 * W + T)
     if bench.enabled:
-        usable_bench_depth = mm(bench.depth) - 2 * overhang
+        usable_bench_depth = mm(bench.depth) - overhang - rear_overhang(overhang)
         if usable_bench_depth + TOLERANCE < frame_depth:
-            raise DesignError("The workbench depth, after overhang, is too small for the storage underneath.")
+            raise DesignError("The finished workbench depth is too small for the storage and rear brace coverage.")
         frame_depth = usable_bench_depth
-    rack_depth = frame_depth + overhang + max(T, overhang)
+    rack_depth = frame_depth + overhang + rear_overhang(overhang)
     if rack_depth > mm(config.depth) + TOLERANCE:
         raise DesignError("The storage depth and rear bracing exceed the available depth.")
     frame_limit = mm(config.height) - (P if bench.enabled else 0)
@@ -215,7 +282,6 @@ def build_manifest(config: Config) -> Manifest:
                         (cx - fit.across / 2, bearing_y + lip_height, cz - fit.along / 2),
                         (fit.across, lid_height, fit.along), 0, "Container lid clearance envelope")
         else:
-            shelf_depth = mm(config.shelves.depth)
             for level in range(config.shelves.levels):
                 y = W + level * mm(config.shelves.spacing)
                 code = f"S{i:02}-{level+1:02}"
@@ -227,18 +293,31 @@ def build_manifest(config: Config) -> Manifest:
                 if level:
                     wood(f"{code}-FR", "Shelf front crossmember", assembly, x + T, y - W, front,
                          width - 2 * T, W, T, 0, "Supports plywood edge")
-                rear_z = front + shelf_depth - T
-                if not level:
-                    rear_z = min(rear_z, back - 2 * T)
-                if level or shelf_depth < frame_depth - TOLERANCE:
+                rear_z = max(front + T, front + shelf_depth - T)
+                if not level and shelf_depth >= frame_depth - TOLERANCE:
+                    rear_z = back - T
+                elif shelf_depth > T + TOLERANCE:
+                    if not level:
+                        rear_z = min(rear_z, back - 2 * T)
                     wood(f"{code}-RR", "Shelf rear crossmember", assembly, x + T, y - W, rear_z,
                          width - 2 * T, W, T, 0, "Supports plywood edge")
-                else:
-                    rear_z = back - T
-                if width > mm(24):
-                    wood(f"{code}-M", "Shelf center support", assembly, x + (width - T) / 2, y - W, front + T,
+                center = x + width / 2
+                has_center_support = width > mm(24) and rear_z - front - T > TOLERANCE
+                if has_center_support:
+                    wood(f"{code}-M", "Shelf center support", assembly, center - T / 2, y - W, front + T,
                          T, W, rear_z - front - T, 2, "Supports panel midspan")
-                panel(f"{code}-P", "Shelf panel", assembly, x, y, front, width, shelf_depth)
+                if shelf_depth > mm(48):
+                    seam = front + shelf_depth / 2
+                    spans = [(x + T, next_station - T)]
+                    if has_center_support:
+                        spans = [(x + T, center - T / 2), (center + T / 2, next_station - T)]
+                    for j, (left, right) in enumerate(spans, 1):
+                        wood(f"{code}-SM{j}", "Shelf seam blocking", assembly, left, y - W, seam - T / 2,
+                             right - left, W, T, 0, "Supports both plywood edges along the shelf seam")
+                    panel(f"{code}-P1", "Shelf panel", assembly, x, y, front, width, shelf_depth / 2)
+                    panel(f"{code}-P2", "Shelf panel", assembly, x, y, seam, width, shelf_depth / 2)
+                else:
+                    panel(f"{code}-P", "Shelf panel", assembly, x, y, front, width, shelf_depth)
 
     if bench.enabled:
         work_depth = mm(bench.depth)

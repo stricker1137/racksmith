@@ -41,6 +41,10 @@ npm run dev
 
 Use the default 12-tote rack as a starting point. On a phone, select **HDX 57 gallon**, enter **6** totes, and set available depth to **51 in**. The resulting rack is **47 7/8 in** deep. The preview supports drag-to-orbit, pinch-to-zoom, fixed views, and part selection.
 
+Turn on **Include plywood worktop** to fit the top to the available space and storage. Finished worktop depth includes the coverage over the rear braces. **Refit worktop** recovers from incompatible manual dimensions. If the top needs to sit high to retain every tote, **Fit a lower bench** shows how many will fit under a lower work surface.
+
+Mixed-rack shelves follow the front-to-back dimension of the totes in the selected orientation. Enter a shallower **Shelf depth** to override it, or choose **Match tote depth** to return to automatic sizing. Enter the saw kerf in decimal inches, including zero, in either cutting-plan tab.
+
 ## Tests
 
 From the repository root:
@@ -86,7 +90,19 @@ New members belong in `build_manifest`. Assign each a stable ID, assembly, mater
 
 ## Deploy
 
-Deploy the static frontend, public FastAPI service, and optional internal CAD service separately. [Render Blueprint](render.yaml) provides one configuration for all three. Render will ask for `NEXT_PUBLIC_API_URL` (the API’s HTTPS origin) and `RACKSMITH_ORIGINS` (the website’s HTTPS origin). Set the CORS origin exactly, without a trailing slash. The Blueprint’s private CAD service uses a paid compute plan. To deploy only the frontend and API, configure those two services manually or omit the CAD service, its references, and its shared environment group from the Blueprint.
+The [Render Blueprint](render.yaml) configures the static frontend at `racksmith3d.com`, FastAPI at `api.racksmith3d.com`, and a private FreeCAD service. It generates the shared CAD token in Render. The API and CAD services use paid compute plans. To launch without CAD exports, remove the private service, the API’s CAD host reference, and the shared environment group before deploying.
+
+1. In Render, connect the Racksmith GitHub repository and select the branch containing the launch Blueprint. Review the services and compute plans before deploying. [Render Blueprint setup](https://render.com/docs/infrastructure-as-code)
+2. When Render assigns the services their hostnames, use the exact targets it displays. In the Cloudflare DNS zone for `racksmith3d.com`, create the records below with proxy status **DNS only** during certificate verification. [Render’s Cloudflare instructions](https://render.com/docs/configure-cloudflare-dns)
+
+   | Type | Name | Target |
+   | --- | --- | --- |
+   | CNAME | `api` | The FastAPI service’s Render hostname |
+   | CNAME | `@` | The static frontend’s Render hostname |
+   | CNAME | `www` | The static frontend’s Render hostname |
+
+3. Verify the API domain in Render first. Confirm that `https://api.racksmith3d.com/healthz` returns `{"status":"ok"}`, then verify the frontend domains. Render handles TLS and redirects `www` to the root domain. [Render custom domains](https://render.com/docs/custom-domains)
+4. Open the site over HTTPS. Check that the default rack loads, that a tote or workbench change updates the 3D model, and that PDF and CSV downloads work. If CAD is enabled, download both FCStd and STEP.
 
 For another hosting provider:
 
